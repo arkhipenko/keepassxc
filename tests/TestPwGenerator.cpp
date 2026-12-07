@@ -323,9 +323,15 @@ void TestPwGenerator::testUserEntropy()
 
 void TestPwGenerator::testPlaceholders()
 {
-    QVERIFY(PwGenerator::hasPlaceholderVariant(QStringLiteral("ab{TITLE}"), nullptr));
-    QVERIFY(!PwGenerator::hasPlaceholderVariant(QStringLiteral("ab{NOPLACEHOLDER}"), nullptr));
-    QVERIFY(!PwGenerator::hasPlaceholderVariant(QStringLiteral("abc"), nullptr));
+    QVERIFY(PwGenerator::hasPlaceholderVariant(QStringLiteral("ab{TITLE}")));
+    QVERIFY(!PwGenerator::hasPlaceholderVariant(QStringLiteral("ab{NOPLACEHOLDER}")));
+    QVERIFY(!PwGenerator::hasPlaceholderVariant(QStringLiteral("abc")));
+    QVERIFY(PwGenerator::hasPlaceholderVariant(QStringLiteral("x{{TITLE}}y")));
+    QVERIFY(PwGenerator::hasPlaceholderVariant(QStringLiteral("{S:attribute}")));
+    QVERIFY(PwGenerator::hasPlaceholderVariant(QStringLiteral("a{b{DT_YEAR}c}d")));
+    // Nested braces that are not a placeholder (no warning about the depth)
+    QVERIFY(!PwGenerator::hasPlaceholderVariant(QStringLiteral("{{x}}")));
+    QVERIFY(!PwGenerator::hasPlaceholderVariant(QStringLiteral("{a{b}c}{")));
 
     // A pattern that always gives a placeholder: the question decides
     const PwProfile p = patternProfile(QStringLiteral("\\{\\T\\I\\T\\L\\E\\}"));
@@ -335,7 +341,6 @@ void TestPwGenerator::testPlaceholders()
     QString pw = PwGenerator::generateAcceptable(
         p,
         {},
-        nullptr,
         &error,
         [&asked](const QString&) {
             ++asked;
@@ -351,7 +356,6 @@ void TestPwGenerator::testPlaceholders()
     pw = PwGenerator::generateAcceptable(
         p,
         {},
-        nullptr,
         &error,
         [&asked](const QString&) {
             ++asked;
@@ -362,10 +366,10 @@ void TestPwGenerator::testPlaceholders()
     QCOMPARE(asked, 3);
 
     // Without a question the password is accepted
-    QCOMPARE(PwGenerator::generateAcceptable(p, {}, nullptr, &error), QStringLiteral("{TITLE}"));
+    QCOMPARE(PwGenerator::generateAcceptable(p, {}, &error), QStringLiteral("{TITLE}"));
 
     // An error is reported
-    QCOMPARE(PwGenerator::generateAcceptable(patternProfile("q"), {}, nullptr, &error), QString());
+    QCOMPARE(PwGenerator::generateAcceptable(patternProfile("q"), {}, &error), QString());
     QVERIFY(error.contains("pattern"));
 }
 

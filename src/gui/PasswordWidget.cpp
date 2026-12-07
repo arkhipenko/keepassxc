@@ -216,7 +216,7 @@ void PasswordWidget::generateFromProfile(const PwProfile& profile)
 
     QString error;
     const QString password = PwGenerator::generateAcceptable(
-        profile, entropy, nullptr, &error, [this](const QString& pw) {
+        profile, entropy, &error, [this](const QString& pw) {
             return PasswordGeneratorWidget::askAcceptPlaceholderPassword(this, pw);
         });
     entropy.fill('\0');

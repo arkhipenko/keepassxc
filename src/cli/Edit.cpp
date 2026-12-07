@@ -22,7 +22,6 @@
 #include "Utils.h"
 #include "core/Global.h"
 #include "core/Group.h"
-#include "core/PasswordGenerator.h"
 
 #include <QCommandLineParser>
 
@@ -43,16 +42,7 @@ Edit::Edit()
 
     // Password generation options.
     options.append(Add::GenerateOption);
-    options.append(Generate::PasswordLengthOption);
-    options.append(Generate::LowerCaseOption);
-    options.append(Generate::UpperCaseOption);
-    options.append(Generate::NumbersOption);
-    options.append(Generate::SpecialCharsOption);
-    options.append(Generate::ExtendedAsciiOption);
-    options.append(Generate::ExcludeCharsOption);
-    options.append(Generate::ExcludeSimilarCharsOption);
-    options.append(Generate::IncludeEveryGroupOption);
-    options.append(Generate::CustomCharacterSetOption);
+    options.append(Generate::generatorOptions());
 }
 
 int Edit::executeWithDatabase(QSharedPointer<Database> database, QSharedPointer<QCommandLineParser> parser)
@@ -71,7 +61,7 @@ int Edit::executeWithDatabase(QSharedPointer<Database> database, QSharedPointer<
 
     // Validating the password generator here, before we actually start
     // the update.
-    QSharedPointer<PasswordGenerator> passwordGenerator;
+    QSharedPointer<Generate::Generator> passwordGenerator;
     bool generate = parser->isSet(Add::GenerateOption);
     if (generate) {
         passwordGenerator = Generate::createGenerator(parser);
@@ -94,6 +84,18 @@ int Edit::executeWithDatabase(QSharedPointer<Database> database, QSharedPointer<
     if (username.isEmpty() && url.isEmpty() && notes.isEmpty() && title.isEmpty() && !prompt && !generate) {
         err << QObject::tr("Not changing any field for entry %1.").arg(entryPath) << Qt::endl;
         return EXIT_FAILURE;
+    }
+
+    // Generate the password before the entry changes, so that an error leaves the
+    // entry as it is.
+    QString generatedPassword;
+    if (generate) {
+        QString errorText;
+        generatedPassword = passwordGenerator->generatePassword(&errorText);
+        if (generatedPassword.isEmpty()) {
+            err << errorText << Qt::endl;
+            return EXIT_FAILURE;
+        }
     }
 
     entry->beginUpdate();
@@ -119,8 +121,7 @@ int Edit::executeWithDatabase(QSharedPointer<Database> database, QSharedPointer<
         QString password = Utils::getPassword(parser->isSet(Command::QuietOption));
         entry->setPassword(password);
     } else if (generate) {
-        QString password = passwordGenerator->generatePassword();
-        entry->setPassword(password);
+        entry->setPassword(generatedPassword);
     }
 
     entry->endUpdate();

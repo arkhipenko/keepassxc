@@ -19,11 +19,10 @@
 #include "PwGenerator.h"
 
 #include <QCoreApplication>
-#include <QScopedPointer>
 
 #include <limits>
 
-#include "core/Entry.h"
+#include "core/EntryPlaceholders.h"
 #include "crypto/CryptoHash.h"
 #include "crypto/Random.h"
 #include "crypto/SymmetricCipher.h"
@@ -389,22 +388,34 @@ QString PwGenerator::errorToString(Error error, bool withHeader)
     return text;
 }
 
-bool PwGenerator::hasPlaceholderVariant(const QString& password, const Entry* context)
+bool PwGenerator::hasPlaceholderVariant(const QString& password)
 {
     // Only text in braces can be a placeholder
     if (!password.contains('{')) {
         return false;
     }
-    if (context) {
-        return context->resolveMultiplePlaceholders(password) != password;
+
+    // Look for a known placeholder, also inside other braces. A known placeholder
+    // always changes the text when it is resolved. The text is not resolved here,
+    // because the resolution of nested braces that are not a placeholder does not
+    // stop before its depth limit.
+    auto matches = EntryPlaceholders::placeholderMatches(password);
+    while (matches.hasNext()) {
+        const QString match = matches.next().captured();
+        const auto type = EntryPlaceholders::placeholderType(match);
+        if (type != EntryPlaceholders::PlaceholderType::NotPlaceholder
+            && type != EntryPlaceholders::PlaceholderType::Unknown) {
+            return true;
+        }
+        if (hasPlaceholderVariant(match.mid(1, match.size() - 2))) {
+            return true;
+        }
     }
-    QScopedPointer<Entry> temp(new Entry());
-    return temp->resolveMultiplePlaceholders(password) != password;
+    return false;
 }
 
 QString PwGenerator::generateAcceptable(const PwProfile& profile,
                                         const QByteArray& userEntropy,
-                                        const Entry* context,
                                         QString* errorText,
                                         const AcceptCallback& askAccept,
                                         bool* acceptAlways)
@@ -422,7 +433,7 @@ QString PwGenerator::generateAcceptable(const PwProfile& profile,
             return {};
         }
 
-        if (always || !hasPlaceholderVariant(password, context)) {
+        if (always || !hasPlaceholderVariant(password)) {
             return password;
         }
 

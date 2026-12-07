@@ -654,7 +654,7 @@ void PasswordGeneratorWidget::generatePassword(const QByteArray& userEntropy)
 {
     QString error;
     const QString password = PwGenerator::generateAcceptable(
-        currentProfile(), userEntropy, nullptr, &error, [this](const QString& pw) {
+        currentProfile(), userEntropy, &error, [this](const QString& pw) {
             return askAcceptPlaceholderPassword(this, pw);
         });
 
@@ -986,7 +986,6 @@ void PasswordGeneratorWidget::previewStep()
         const QString password = PwGenerator::generateAcceptable(
             m_previewProfile,
             m_previewEntropy,
-            nullptr,
             &error,
             [this](const QString& pw) { return askAcceptPlaceholderPassword(this, pw); },
             &m_previewAcceptAlways);
@@ -1008,7 +1007,7 @@ void PasswordGeneratorWidget::previewStep()
         }
 
         if (m_previewQualitySum >= 0) {
-            if (PwGenerator::hasPlaceholderVariant(password, nullptr)) {
+            if (PwGenerator::hasPlaceholderVariant(password)) {
                 m_previewQualitySum = -1;
             } else {
                 m_previewQualitySum += QualityEstimation::estimatePasswordBits(password);

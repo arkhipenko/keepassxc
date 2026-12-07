@@ -62,6 +62,7 @@ private slots:
     void testExport();
     void testGenerate_data();
     void testGenerate();
+    void testGenerateErrors();
     void testImport();
     void testInfo();
     void testKeyFileOption();

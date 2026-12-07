@@ -94,7 +94,8 @@ It provides the ability to query and modify the entries of a KeePass database, d
   Exports the content of a database to standard output in the specified format (defaults to XML).
 
 *generate* [_options_]::
-  Generates a random password.
+  Generates a random password with the KeePass 2.x password generator.
+  The password is made from a character set or from a pattern, or with a password generator profile.
 
 *help* [_command_]::
   Displays a list of available commands, or detailed information about the specified command.
@@ -303,41 +304,69 @@ The same password generation options as documented for the generate command can 
   When this option is enabled, subgroups and subentries will be displayed with a relative group path instead of indentation.
 
 === Generate options
+The generator starts from the profile of the *--profile* option.
+Without this option, it starts from a character set of uppercase letters, lowercase letters and numbers, with a length of 32 characters.
+The other options then change it.
+When one or more character set options (*-l*, *-U*, *-n*, *-s*, *-e*, *-c*) are set, they replace the character set.
+
+A password that contains a placeholder (for example `+{TITLE}+`) is not used: a new one is generated.
+
 *-L*, *--length* <__length__>::
   Sets the desired length for the generated password.
-  [Default: 16]
+  [Default: 32]
 
 *-l*, *--lower*::
   Uses lowercase characters for the generated password.
-  [Default: Enabled]
 
 *-U*, *--upper*::
   Uses uppercase characters for the generated password.
-  [Default: Enabled]
 
 *-n*, *--numeric*::
   Uses numbers characters for the generated password.
-  [Default: Enabled]
 
 *-s*, *--special*::
-  Uses special characters for the generated password.
-  [Default: Disabled]
+  Uses special characters for the generated password: all printable ASCII characters that are not letters, numbers or space.
 
 *-e*, *--extended*::
-  Uses extended ASCII characters for the generated password.
-  [Default: Disabled]
+  Uses extended ASCII characters for the generated password: the Latin-1 Supplement characters, except the no-break space and the soft hyphen.
+
+*-c*, *--custom* <__chars__>::
+  Uses the given characters for the generated password.
+  Without other character set options, only these characters are used.
 
 *-x*, *--exclude* <__chars__>::
-  Comma-separated list of characters to exclude from the generated password.
+  Characters to exclude from the generated password.
   None is excluded by default.
 
 *--exclude-similar*::
-  Exclude similar looking characters.
+  Excludes the look-alike characters (O, 0, I, l, 1 and |).
   [Default: Disabled]
 
 *--every-group*::
-  Include characters from every selected group.
+  Includes at least one character from every selected group.
   [Default: Disabled]
+
+*--no-repeat*::
+  Uses each character at most once.
+  [Default: Disabled]
+
+*--profile* <__name__>::
+  Uses a password generator profile: a built-in profile, a profile saved in the password generator of the application, or the profile for new entries.
+  Use *--list-profiles* to see the names. The case of the name is ignored.
+  Profiles that collect random input from the user are used without this input.
+
+*--pattern* <__pattern__>::
+  Generates the password from a KeePass 2.x pattern, for example `+uuuu\-dddd+` or `+[dA]{16}+`.
+  The pattern syntax is in the user guide, section "Password Patterns".
+  The options *-L*, *-l*, *-U*, *-n*, *-s*, *-e*, *-c* and *--every-group* cannot be used with a pattern.
+
+*--permute*::
+  Randomly changes the order of the characters that the pattern gives.
+  Only with a pattern.
+  [Default: Disabled]
+
+*--list-profiles*::
+  Lists the names of the password generator profiles and exits (generate command only).
 
 include::includes/section-notes.adoc[]
 

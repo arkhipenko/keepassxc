@@ -20,15 +20,34 @@
 
 #include "Command.h"
 
-class PasswordGenerator;
+#include "core/pwgen/PwProfile.h"
 
 class Generate : public Command
 {
 public:
+    /**
+     * The password generator settings of the command line: a KeePass 2.x
+     * generator profile, and the character groups of which the password must
+     * contain at least one character (option --every-group).
+     */
+    class Generator
+    {
+    public:
+        PwProfile profile;
+        QStringList requiredGroups;
+
+        // Generate a password. A character set password that contains a placeholder
+        // is generated again, as in KeePass 2.x. On an error the result is empty and
+        // errorText is set.
+        QString generatePassword(QString* errorText = nullptr) const;
+    };
+
     Generate();
     int execute(const QStringList& arguments) override;
 
-    static QSharedPointer<PasswordGenerator> createGenerator(QSharedPointer<QCommandLineParser> parser);
+    // Make the generator from the options. On an error, write the error to STDERR
+    // and return a null pointer.
+    static QSharedPointer<Generator> createGenerator(QSharedPointer<QCommandLineParser> parser);
 
     static const QCommandLineOption PasswordLengthOption;
     static const QCommandLineOption LowerCaseOption;
@@ -40,6 +59,16 @@ public:
     static const QCommandLineOption ExcludeSimilarCharsOption;
     static const QCommandLineOption IncludeEveryGroupOption;
     static const QCommandLineOption CustomCharacterSetOption;
+    static const QCommandLineOption ProfileOption;
+    static const QCommandLineOption PatternOption;
+    static const QCommandLineOption PermuteOption;
+    static const QCommandLineOption NoRepeatOption;
+    static const QCommandLineOption ListProfilesOption;
+
+    static const int DefaultLength;
+
+    // The generation options, for the commands that can generate a password
+    static QList<QCommandLineOption> generatorOptions();
 };
 
 #endif // KEEPASSXC_GENERATE_H

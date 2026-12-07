@@ -26,8 +26,6 @@
 
 #include "core/pwgen/PwProfile.h"
 
-class Entry;
-
 /**
  * The KeePass 2.x password generator: character set and pattern based
  * generation, with the KeePass rules and options.
@@ -58,19 +56,18 @@ public:
      * is accepted); it returns true to accept the password, false to generate a new one.
      * After an accepted password *acceptAlways is true, and while it is true no password
      * is checked (this keeps the answer for a series of passwords).
-     * The context entry, when given, is used to resolve the placeholders.
      * On an error the result is empty and errorText is set.
      */
     using AcceptCallback = std::function<bool(const QString& password)>;
     static QString generateAcceptable(const PwProfile& profile,
                                       const QByteArray& userEntropy,
-                                      const Entry* context,
                                       QString* errorText = nullptr,
                                       const AcceptCallback& askAccept = {},
                                       bool* acceptAlways = nullptr);
 
-    // True when resolving the placeholders in the password changes it
-    static bool hasPlaceholderVariant(const QString& password, const Entry* context);
+    // True when the password contains a placeholder, so that resolving the
+    // placeholders changes it
+    static bool hasPlaceholderVariant(const QString& password);
 };
 
 #endif // KEEPASSXC_PWGENERATOR_H

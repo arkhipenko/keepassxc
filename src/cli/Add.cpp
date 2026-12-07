@@ -21,7 +21,6 @@
 #include "Utils.h"
 #include "core/Global.h"
 #include "core/Group.h"
-#include "core/PasswordGenerator.h"
 
 #include <QCommandLineParser>
 
@@ -53,16 +52,7 @@ Add::Add()
 
     // Password generation options.
     options.append(Add::GenerateOption);
-    options.append(Generate::PasswordLengthOption);
-    options.append(Generate::LowerCaseOption);
-    options.append(Generate::UpperCaseOption);
-    options.append(Generate::NumbersOption);
-    options.append(Generate::SpecialCharsOption);
-    options.append(Generate::ExtendedAsciiOption);
-    options.append(Generate::ExcludeCharsOption);
-    options.append(Generate::ExcludeSimilarCharsOption);
-    options.append(Generate::IncludeEveryGroupOption);
-    options.append(Generate::CustomCharacterSetOption);
+    options.append(Generate::generatorOptions());
 }
 
 int Add::executeWithDatabase(QSharedPointer<Database> database, QSharedPointer<QCommandLineParser> parser)
@@ -81,10 +71,22 @@ int Add::executeWithDatabase(QSharedPointer<Database> database, QSharedPointer<Q
 
     // Validating the password generator here, before we actually create
     // the entry.
-    QSharedPointer<PasswordGenerator> passwordGenerator;
+    QSharedPointer<Generate::Generator> passwordGenerator;
     if (parser->isSet(Add::GenerateOption)) {
         passwordGenerator = Generate::createGenerator(parser);
         if (passwordGenerator.isNull()) {
+            return EXIT_FAILURE;
+        }
+    }
+
+    // Generate the password before the entry is created, so that an error does
+    // not leave an entry without a password.
+    QString generatedPassword;
+    if (passwordGenerator) {
+        QString errorText;
+        generatedPassword = passwordGenerator->generatePassword(&errorText);
+        if (generatedPassword.isEmpty()) {
+            err << errorText << Qt::endl;
             return EXIT_FAILURE;
         }
     }
@@ -114,8 +116,7 @@ int Add::executeWithDatabase(QSharedPointer<Database> database, QSharedPointer<Q
         QString password = Utils::getPassword(parser->isSet(Command::QuietOption));
         entry->setPassword(password);
     } else if (parser->isSet(Add::GenerateOption)) {
-        QString password = passwordGenerator->generatePassword();
-        entry->setPassword(password);
+        entry->setPassword(generatedPassword);
     }
 
     QString errorMessage;

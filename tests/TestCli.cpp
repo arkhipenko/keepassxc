@@ -1363,6 +1363,22 @@ void TestCli::testGenerate_data()
         << QStringList{"generate", "-L", "200", "-n", "-c", "abc"} << "^[abc0-9]{200}$";
     QTest::newRow("custom character set without extra options uses only custom chars")
         << QStringList{"generate", "-L", "200", "-c", "a"} << "^a{200}$";
+    QTest::newRow("built-in profile")
+        << QStringList{"generate", "--profile", "Hex Key - 40-Bit (built-in)"} << "^[0-9A-F]{10}$";
+    QTest::newRow("built-in profile (case ignored)")
+        << QStringList{"generate", "--profile", "hex key - 128-bit (built-in)"} << "^[0-9A-F]{32}$";
+    QTest::newRow("built-in profile with exclude")
+        << QStringList{"generate", "--profile", "Hex Key - 256-Bit (built-in)", "-x", "ABCDEF"} << "^[0-9]{64}$";
+    QTest::newRow("pattern") << QStringList{"generate", "--pattern", "uuu\\-ddd"} << "^[A-Z]{3}-[0-9]{3}$";
+    QTest::newRow("pattern with repeat count") << QStringList{"generate", "--pattern", "d{12}"} << "^[0-9]{12}$";
+    QTest::newRow("pattern with custom set")
+        << QStringList{"generate", "--pattern", "[\\x\\y\\z]{8}"} << "^[xyz]{8}$";
+    QTest::newRow("pattern with custom set of placeholders")
+        << QStringList{"generate", "--pattern", "[dl]{20}"} << "^[0-9a-z]{20}$";
+    QTest::newRow("pattern (permute)")
+        << QStringList{"generate", "--pattern", "uuuuddddd", "--permute"} << "^(?=(.*[A-Z]){4})(?=(.*[0-9]){5})[A-Z0-9]{9}$";
+    QTest::newRow("no repeat") << QStringList{"generate", "-L", "10", "-n", "--no-repeat"}
+                               << "^(?!.*(.).*\\1)[0-9]{10}$";
 }
 
 void TestCli::testGenerate()
@@ -1395,6 +1411,46 @@ void TestCli::testGenerate()
     // Testing with invalid word count format
     execCmd(generateCmd, {"generate", "-L", "bleuh"});
     QCOMPARE(m_stderr->readLine(), QByteArray("Invalid password length bleuh\n"));
+}
+
+void TestCli::testGenerateErrors()
+{
+    Generate generateCmd;
+
+    execCmd(generateCmd, {"generate", "--profile", "No such profile"});
+    QCOMPARE(m_stderr->readLine(), QByteArray("Unknown password generator profile No such profile\n"));
+    QCOMPARE(m_stdout->readAll(), QByteArray());
+
+    execCmd(generateCmd, {"generate", "--pattern", "ddd", "-L", "10"});
+    QCOMPARE(m_stderr->readLine(), QByteArray("The length and character set options cannot be used with a pattern.\n"));
+
+    execCmd(generateCmd, {"generate", "--profile", "MAC Address (built-in)", "-n"});
+    QCOMPARE(m_stderr->readLine(), QByteArray("The length and character set options cannot be used with a pattern.\n"));
+
+    execCmd(generateCmd, {"generate", "-L", "10", "--permute"});
+    QCOMPARE(m_stderr->readLine(), QByteArray("The option --permute can only be used with a pattern.\n"));
+
+    // An unknown placeholder makes the pattern invalid
+    execCmd(generateCmd, {"generate", "--pattern", "dQ"});
+    QCOMPARE(m_stderr->readLine(), QByteArray("Invalid password generator after applying all options\n"));
+    QCOMPARE(m_stderr->readLine(), QByteArray("The pattern is invalid.\n"));
+
+    // 11 different digits do not exist
+    execCmd(generateCmd, {"generate", "-L", "11", "-n", "--no-repeat"});
+    QCOMPARE(m_stderr->readLine(), QByteArray("Invalid password generator after applying all options\n"));
+    QCOMPARE(m_stderr->readLine(), QByteArray("There are too few characters in the character set.\n"));
+
+    // More groups than characters
+    execCmd(generateCmd, {"generate", "-L", "2", "-l", "-U", "-n", "--every-group"});
+    QCOMPARE(m_stderr->readLine(), QByteArray("Invalid password generator after applying all options\n"));
+
+    // The list of profiles has the profile for new entries and the built-in profiles
+    execCmd(generateCmd, {"generate", "--list-profiles"});
+    const QString list = QString::fromUtf8(m_stdout->readAll());
+    QVERIFY(list.contains("(Automatically generated passwords for new entries)\n"));
+    QVERIFY(list.contains("Hex Key - 40-Bit (built-in)\n"));
+    QVERIFY(list.contains("MAC Address (built-in)\n"));
+    QCOMPARE(m_stderr->readAll(), QByteArray());
 }
 
 void TestCli::testImport()
