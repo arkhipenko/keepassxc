@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.8.2 (fork, 2026-12-07)
+
+### New Features
+- CLI: Use the KeePass 2.x password generator in the generate command and in the -g option of add and edit
+- CLI: Add the generator options --profile, --pattern, --permute, --no-repeat and --list-profiles
+
+### Bug Fixes
+- CLI: --exclude-similar and --every-group are now off when they are not given, as the documentation says
+- CLI: add and edit do not change the entry when the password generation fails
+- Do not show the "Maximum depth of replacement" warning when a generated password contains nested braces
+
 ## 2.8.1 (fork, 2026-12-06)
 
 This version is a fork of KeePassXC. It adds these KeePass 2.x functions.
