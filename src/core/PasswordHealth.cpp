@@ -20,12 +20,7 @@
 #include "Clock.h"
 #include "Group.h"
 #include "PasswordHealth.h"
-#include "zxcvbn.h"
-
-namespace
-{
-    const static int ZXCVBN_ESTIMATE_THRESHOLD = 256;
-} // namespace
+#include "core/pwgen/QualityEstimation.h"
 
 PasswordHealth::PasswordHealth(double entropy)
 {
@@ -34,14 +29,8 @@ PasswordHealth::PasswordHealth(double entropy)
 
 PasswordHealth::PasswordHealth(const QString& pwd)
 {
-    auto entropy = 0.0;
-    entropy += ZxcvbnMatch(pwd.left(ZXCVBN_ESTIMATE_THRESHOLD).toUtf8(), nullptr, nullptr);
-    if (pwd.length() > ZXCVBN_ESTIMATE_THRESHOLD) {
-        // Add the average entropy per character for any characters above the estimate threshold
-        auto average = entropy / ZXCVBN_ESTIMATE_THRESHOLD;
-        entropy += average * (pwd.length() - ZXCVBN_ESTIMATE_THRESHOLD);
-    }
-    init(entropy);
+    // The quality estimation of KeePass 2.x, so that the numbers are the same as there
+    init(static_cast<double>(QualityEstimation::estimatePasswordBits(pwd)));
 }
 
 void PasswordHealth::init(double entropy)

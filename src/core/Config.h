@@ -209,6 +209,8 @@ public:
         PasswordGenerator_WordList,
         PasswordGenerator_WordCase,
         PasswordGenerator_Type,
+        PasswordGenerator_UserProfiles,
+        PasswordGenerator_AutoProfile,
 
         Messages_NoLegacyKeyFileWarning,
         Messages_HidePreReleaseWarning,

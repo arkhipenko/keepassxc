@@ -1135,9 +1135,9 @@ void TestGui::testPasswordEntryEntropy_data()
 
     QTest::newRow("Password out of small character space.") << "D0g.................." << "Password Quality: Poor";
 
-    QTest::newRow("XKCD, easy substitutions.") << "Tr0ub4dour&3" << "Password Quality: Poor";
+    QTest::newRow("XKCD, easy substitutions.") << "Tr0ub4dour&3" << "Password Quality: Weak";
 
-    QTest::newRow("XKCD, word generator.") << "correcthorsebatterystaple" << "Password Quality: Weak";
+    QTest::newRow("XKCD, word generator.") << "correcthorsebatterystaple" << "Password Quality: Good";
 
     QTest::newRow("Random characters, medium length.") << "YQC3kbXbjC652dTDH" << "Password Quality: Good";
 
@@ -1216,9 +1216,9 @@ void TestGui::testPasswordEntryEntropy()
         QFETCH(QString, password);
         QFETCH(QString, expectedStrengthLabel);
 
-        // Dynamically calculate entropy due to variances with zxcvbn wordlists
+        // The quality estimation of KeePass 2.x gives whole bits
         PasswordHealth health(password);
-        auto expectedEntropy = QString("Entropy: %1 bit").arg(QString::number(health.entropy(), 'f', 2));
+        auto expectedEntropy = QString("Entropy: %1 bit").arg(QString::number(qRound(health.entropy())));
         auto expectedPasswordLength = QString("Characters: %1").arg(QString::number(password.length()));
 
         generatedPassword->setText(password);

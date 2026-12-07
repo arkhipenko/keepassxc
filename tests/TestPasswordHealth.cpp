@@ -38,29 +38,29 @@ void TestPasswordHealth::testNoDb()
     QVERIFY(!empty.scoreDetails().isEmpty());
 
     const auto poor = PasswordHealth("secret");
-    QCOMPARE(poor.score(), 6);
-    QCOMPARE(int(poor.entropy()), 6);
+    QCOMPARE(poor.score(), 12);
+    QCOMPARE(int(poor.entropy()), 12);
     QCOMPARE(poor.quality(), PasswordHealth::Quality::Poor);
     QVERIFY(!poor.scoreReason().isEmpty());
     QVERIFY(!poor.scoreDetails().isEmpty());
 
     const auto weak = PasswordHealth("Yohb2ChR4");
-    QCOMPARE(weak.score(), 47);
-    QCOMPARE(int(weak.entropy()), 47);
+    QCOMPARE(weak.score(), 50);
+    QCOMPARE(int(weak.entropy()), 50);
     QCOMPARE(weak.quality(), PasswordHealth::Quality::Weak);
     QVERIFY(!weak.scoreReason().isEmpty());
     QVERIFY(!weak.scoreDetails().isEmpty());
 
     const auto good = PasswordHealth("MIhIN9UKrgtPL2hp");
-    QCOMPARE(good.score(), 78);
-    QCOMPARE(int(good.entropy()), 78);
+    QCOMPARE(good.score(), 89);
+    QCOMPARE(int(good.entropy()), 89);
     QCOMPARE(good.quality(), PasswordHealth::Quality::Good);
     QVERIFY(good.scoreReason().isEmpty());
     QVERIFY(good.scoreDetails().isEmpty());
 
     const auto excellent = PasswordHealth("prompter-ream-oversleep-step-extortion-quarrel-reflected-prefix");
-    QCOMPARE(excellent.score(), 164);
-    QCOMPARE(int(excellent.entropy()), 164);
+    QCOMPARE(excellent.score(), 252);
+    QCOMPARE(int(excellent.entropy()), 252);
     QCOMPARE(excellent.quality(), PasswordHealth::Quality::Excellent);
     QVERIFY(excellent.scoreReason().isEmpty());
     QVERIFY(excellent.scoreDetails().isEmpty());

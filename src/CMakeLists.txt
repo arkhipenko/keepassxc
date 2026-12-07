@@ -43,6 +43,12 @@ set(core_SOURCES
         core/PasswordGenerator.cpp
         core/PasswordHealth.cpp
         core/PassphraseGenerator.cpp
+        core/pwgen/PwCharSet.cpp
+        core/pwgen/PwGenerator.cpp
+        core/pwgen/PwProfile.cpp
+        core/pwgen/PwProfiles.cpp
+        core/pwgen/QualityEstimation.cpp
+        core/pwgen/pwgen.qrc
         core/Resources.cpp
         core/SignalMultiplexer.cpp
         core/TimeDelta.cpp
@@ -131,6 +137,7 @@ set(gui_SOURCES
         gui/EditWidget.cpp
         gui/EditWidgetIcons.cpp
         gui/EditWidgetProperties.cpp
+        gui/EntropyDialog.cpp
         gui/FileDialog.cpp
         gui/Font.cpp
         gui/GuiTools.cpp
@@ -540,8 +547,9 @@ if(UNIX AND NOT APPLE AND KEEPASSXC_DIST_TYPE STREQUAL "Native")
     # contain double quotes.
     string(CONCAT CPACK_DEBIAN_PACKAGE_DESCRIPTION
             "KeePassXC with KeePass 2.x features added: database synchronization\n"
-            "identical to the KeePass command File > Synchronize, and the KeePass\n"
-            "trigger system (events, conditions and actions). It reads and writes\n"
+            "identical to the KeePass command File > Synchronize, the KeePass\n"
+            "trigger system (events, conditions and actions), and the KeePass\n"
+            "password generator (profiles, patterns and quality estimate). It reads and writes\n"
             "KeePass KDBX databases. It replaces the keepassxc packages of the\n"
             "distribution.")
     # dpkg-shlibdeps finds the shared libraries. The Qt SVG plugins are loaded at run

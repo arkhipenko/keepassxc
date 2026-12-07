@@ -29,6 +29,8 @@ namespace Ui
     class PasswordWidget;
 }
 
+class PwProfile;
+
 class PasswordWidget : public QWidget
 {
     Q_OBJECT
@@ -65,11 +67,13 @@ protected:
 
 private slots:
     void popupPasswordGenerator();
+    void showPasswordGeneratorMenu();
     void updateRepeatStatus();
     void updatePasswordStrength(const QString& password);
 
 private:
     void checkCapslockState();
+    void generateFromProfile(const PwProfile& profile);
     void setParentPasswordEdit(PasswordWidget* parent);
 
     const QScopedPointer<Ui::PasswordWidget> m_ui;

@@ -1,6 +1,6 @@
 /*
  *  Copyright (C) 2013 Felix Geyer <debfx@fobos.de>
- *  Copyright (C) 2022 KeePassXC Team <team@keepassxc.org>
+ *  Copyright (C) 2017 KeePassXC Team <team@keepassxc.org>
  *
  *  This program is free software: you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License as published by
@@ -21,21 +21,53 @@
 
 #include <QCloseEvent>
 #include <QDir>
+#include <QFontDatabase>
+#include <QInputDialog>
+#include <QRegularExpression>
 #include <QShortcut>
 #include <QTimer>
 
 #include "core/Config.h"
 #include "core/PasswordHealth.h"
 #include "core/Resources.h"
+#include "core/pwgen/PwGenerator.h"
+#include "core/pwgen/PwProfiles.h"
+#include "core/pwgen/QualityEstimation.h"
 #include "gui/Clipboard.h"
+#include "gui/EntropyDialog.h"
 #include "gui/FileDialog.h"
 #include "gui/Icons.h"
 #include "gui/MessageBox.h"
 #include "gui/styles/StateColorPalette.h"
 
+namespace
+{
+    // Values of the KeePass 2.x preview
+    constexpr int MaxPreviewPasswords = 50;
+    constexpr int PreviewDurationMs = 1500;
+    constexpr int PreviewSliceMs = 40;
+
+    // Block the update of the controls while the options are changed by code
+    class UpdateBlocker
+    {
+    public:
+        explicit UpdateBlocker(int& counter)
+            : m_counter(counter)
+        {
+            ++m_counter;
+        }
+        ~UpdateBlocker()
+        {
+            --m_counter;
+        }
+
+    private:
+        int& m_counter;
+    };
+} // namespace
+
 PasswordGeneratorWidget::PasswordGeneratorWidget(QWidget* parent)
     : QWidget(parent)
-    , m_passwordGenerator(new PasswordGenerator())
     , m_dicewareGenerator(new PassphraseGenerator())
     , m_ui(new Ui::PasswordGeneratorWidget())
 {
@@ -47,37 +79,78 @@ PasswordGeneratorWidget::PasswordGeneratorWidget(QWidget* parent)
     m_ui->buttonCopy->setIcon(icons()->icon("clipboard-text"));
     m_ui->buttonDeleteWordList->setIcon(icons()->icon("trash"));
     m_ui->buttonAddWordList->setIcon(icons()->icon("document-new"));
+    m_ui->buttonProfileSave->setIcon(icons()->icon("document-save-as"));
+    m_ui->buttonProfileDelete->setIcon(icons()->icon("trash"));
+    m_ui->buttonProfileImport->setIcon(icons()->icon("document-import"));
     m_ui->buttonClose->setShortcut(Qt::Key_Escape);
 
+    QFont boldFont = m_ui->radioCharSet->font();
+    boldFont.setBold(true);
+    m_ui->radioCharSet->setFont(boldFont);
+    m_ui->radioPattern->setFont(boldFont);
+    m_ui->textPreview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_advancedTabText = m_ui->optionsTabWidget->tabText(m_ui->optionsTabWidget->indexOf(m_ui->advancedTab));
+
+    // Character set tool tips, as KeePass shows them
+    m_ui->checkUpperCase->setToolTip(PwCharSet::UpperCase);
+    m_ui->checkLowerCase->setToolTip(PwCharSet::LowerCase);
+    m_ui->checkDigits->setToolTip(PwCharSet::Digits);
+    m_ui->checkSpecial->setToolTip(PwCharSet::Special);
+    m_ui->checkLatin1S->setToolTip(PwCharSet::Latin1S.left(47) + "\n" + PwCharSet::Latin1S.mid(47));
+
     // Add two shortcuts to save the form CTRL+Enter and CTRL+S
-    auto shortcut = new QShortcut(Qt::CTRL + Qt::Key_Return, this);
+    auto shortcut = new QShortcut(Qt::CTRL | Qt::Key_Return, this);
     connect(shortcut, &QShortcut::activated, this, [this] { applyPassword(); });
-    shortcut = new QShortcut(Qt::CTRL + Qt::Key_S, this);
+    shortcut = new QShortcut(Qt::CTRL | Qt::Key_S, this);
     connect(shortcut, &QShortcut::activated, this, [this] { applyPassword(); });
 
     connect(m_ui->editNewPassword, SIGNAL(textChanged(QString)), SLOT(updateButtonsEnabled(QString)));
     connect(m_ui->editNewPassword, SIGNAL(textChanged(QString)), SLOT(updatePasswordStrength()));
     connect(m_ui->editNewPassword, SIGNAL(textChanged(QString)), SLOT(updatePasswordLengthLabel(QString)));
-    connect(m_ui->buttonAdvancedMode, SIGNAL(toggled(bool)), SLOT(setAdvancedMode(bool)));
-    connect(m_ui->buttonAddHex, SIGNAL(clicked()), SLOT(excludeHexChars()));
-    connect(m_ui->editAdditionalChars, SIGNAL(textChanged(QString)), SLOT(updateGenerator()));
-    connect(m_ui->editExcludedChars, SIGNAL(textChanged(QString)), SLOT(updateGenerator()));
     connect(m_ui->buttonApply, SIGNAL(clicked()), SLOT(applyPassword()));
     connect(m_ui->buttonCopy, SIGNAL(clicked()), SLOT(copyPassword()));
-    connect(m_ui->buttonGenerate, SIGNAL(clicked()), SLOT(regeneratePassword()));
+    connect(m_ui->buttonGenerate, SIGNAL(clicked()), SLOT(generateClicked()));
     connect(m_ui->buttonDeleteWordList, SIGNAL(clicked()), SLOT(removeCustomWordList()));
     connect(m_ui->buttonAddWordList, SIGNAL(clicked()), SLOT(addWordList()));
     connect(m_ui->buttonClose, SIGNAL(clicked()), SIGNAL(closed()));
 
-    connect(m_ui->sliderLength, SIGNAL(valueChanged(int)), SLOT(passwordLengthChanged(int)));
-    connect(m_ui->spinBoxLength, SIGNAL(valueChanged(int)), SLOT(passwordLengthChanged(int)));
+    // Password tab: the options of the KeePass 2.x generator
+    connect(m_ui->comboProfiles, SIGNAL(currentIndexChanged(int)), SLOT(profileSelected()));
+    connect(m_ui->buttonProfileSave, SIGNAL(clicked()), SLOT(saveProfile()));
+    connect(m_ui->buttonProfileDelete, SIGNAL(clicked()), SLOT(deleteProfile()));
+    connect(m_ui->buttonProfileImport, SIGNAL(clicked()), SLOT(importProfiles()));
+    // The two radio buttons exclude each other: one signal is enough
+    connect(m_ui->radioPattern, SIGNAL(toggled(bool)), SLOT(optionChanged()));
+    for (auto* check : {m_ui->checkUpperCase,
+                        m_ui->checkLowerCase,
+                        m_ui->checkDigits,
+                        m_ui->checkMinus,
+                        m_ui->checkUnderline,
+                        m_ui->checkSpace,
+                        m_ui->checkSpecial,
+                        m_ui->checkBrackets,
+                        m_ui->checkLatin1S,
+                        m_ui->checkPatternPermute,
+                        m_ui->checkEntropy,
+                        m_ui->checkNoRepeat,
+                        m_ui->checkExcludeLookAlike}) {
+        connect(check, SIGNAL(toggled(bool)), SLOT(optionChanged()));
+    }
+    for (auto* edit : {m_ui->editCustomChars, m_ui->editPattern, m_ui->editExcludeChars}) {
+        connect(edit, SIGNAL(textChanged(QString)), SLOT(optionChanged()));
+    }
+    connect(m_ui->spinBoxLength, SIGNAL(valueChanged(int)), SLOT(optionChanged()));
+    connect(m_ui->optionsTabWidget, SIGNAL(currentChanged(int)), SLOT(optionsTabChanged()));
 
+    m_previewTimer.setInterval(0);
+    connect(&m_previewTimer, SIGNAL(timeout()), SLOT(previewStep()));
+
+    // Passphrase tab
     connect(m_ui->sliderWordCount, SIGNAL(valueChanged(int)), SLOT(passphraseLengthChanged(int)));
     connect(m_ui->spinBoxWordCount, SIGNAL(valueChanged(int)), SLOT(passphraseLengthChanged(int)));
 
     connect(m_ui->editWordSeparator, SIGNAL(textChanged(QString)), SLOT(updateGenerator()));
     connect(m_ui->comboBoxWordList, SIGNAL(currentIndexChanged(int)), SLOT(updateGenerator()));
-    connect(m_ui->optionButtons, SIGNAL(buttonClicked(QAbstractButton*)), SLOT(updateGenerator()));
     connect(m_ui->tabWidget, SIGNAL(currentChanged(int)), SLOT(updateGenerator()));
     connect(m_ui->wordCaseComboBox, SIGNAL(currentIndexChanged(int)), SLOT(updateGenerator()));
 
@@ -127,6 +200,7 @@ PasswordGeneratorWidget::~PasswordGeneratorWidget() = default;
 
 void PasswordGeneratorWidget::closeEvent(QCloseEvent* event)
 {
+    stopPreview();
     // Emits closed signal when clicking X from title bar
     emit closed();
     QWidget::closeEvent(event);
@@ -149,33 +223,35 @@ PasswordGeneratorWidget* PasswordGeneratorWidget::popupGenerator(QWidget* parent
     return pwGenerator;
 }
 
+bool PasswordGeneratorWidget::askAcceptPlaceholderPassword(QWidget* parent, const QString& password)
+{
+    const QString text = password + QStringLiteral("\n\n")
+                         + tr("The generated password contains a placeholder. When using this password (e.g. by "
+                              "copying it to the clipboard or auto-typing it), the placeholder will be replaced, "
+                              "i.e. effectively a different password might be used.")
+                         + QStringLiteral("\n\n") + tr("Accept this password?");
+    return MessageBox::question(
+               parent, tr("Password Generator"), text, MessageBox::Yes | MessageBox::No, MessageBox::No)
+           == MessageBox::Yes;
+}
+
+QString PasswordGeneratorWidget::customMeta() const
+{
+    return QStringLiteral("(%1)").arg(tr("Custom"));
+}
+
+QString PasswordGeneratorWidget::deriveFromPreviousMeta() const
+{
+    return QStringLiteral("(%1)").arg(tr("Derive from previous password"));
+}
+
+QString PasswordGeneratorWidget::autoGeneratedMeta() const
+{
+    return QStringLiteral("(%1)").arg(tr("Automatically generated passwords for new entries"));
+}
+
 void PasswordGeneratorWidget::loadSettings()
 {
-    // Password config
-    m_ui->checkBoxLower->setChecked(config()->get(Config::PasswordGenerator_LowerCase).toBool());
-    m_ui->checkBoxUpper->setChecked(config()->get(Config::PasswordGenerator_UpperCase).toBool());
-    m_ui->checkBoxNumbers->setChecked(config()->get(Config::PasswordGenerator_Numbers).toBool());
-    m_ui->editAdditionalChars->setText(config()->get(Config::PasswordGenerator_AdditionalChars).toString());
-    m_ui->editExcludedChars->setText(config()->get(Config::PasswordGenerator_ExcludedChars).toString());
-
-    bool advanced = config()->get(Config::PasswordGenerator_AdvancedMode).toBool();
-    if (advanced) {
-        m_ui->checkBoxSpecialChars->setChecked(config()->get(Config::PasswordGenerator_Logograms).toBool());
-    } else {
-        m_ui->checkBoxSpecialChars->setChecked(config()->get(Config::PasswordGenerator_SpecialChars).toBool());
-    }
-
-    m_ui->checkBoxBraces->setChecked(config()->get(Config::PasswordGenerator_Braces).toBool());
-    m_ui->checkBoxQuotes->setChecked(config()->get(Config::PasswordGenerator_Quotes).toBool());
-    m_ui->checkBoxPunctuation->setChecked(config()->get(Config::PasswordGenerator_Punctuation).toBool());
-    m_ui->checkBoxDashes->setChecked(config()->get(Config::PasswordGenerator_Dashes).toBool());
-    m_ui->checkBoxMath->setChecked(config()->get(Config::PasswordGenerator_Math).toBool());
-
-    m_ui->checkBoxExtASCII->setChecked(config()->get(Config::PasswordGenerator_EASCII).toBool());
-    m_ui->checkBoxExcludeAlike->setChecked(config()->get(Config::PasswordGenerator_ExcludeAlike).toBool());
-    m_ui->checkBoxEnsureEvery->setChecked(config()->get(Config::PasswordGenerator_EnsureEvery).toBool());
-    m_ui->spinBoxLength->setValue(config()->get(Config::PasswordGenerator_Length).toInt());
-
     // Diceware config
     m_ui->spinBoxWordCount->setValue(config()->get(Config::PasswordGenerator_WordCount).toInt());
     m_ui->editWordSeparator->setText(config()->get(Config::PasswordGenerator_WordSeparator).toString());
@@ -188,37 +264,17 @@ void PasswordGeneratorWidget::loadSettings()
     // Password or diceware?
     m_ui->tabWidget->setCurrentIndex(config()->get(Config::PasswordGenerator_Type).toInt());
 
-    // Set advanced mode
-    m_ui->buttonAdvancedMode->setChecked(advanced);
-    setAdvancedMode(advanced);
+    // As KeePass 2.x: start with the profile for new entries, or with the
+    // profile derived from the previous password
+    m_ui->optionsTabWidget->setCurrentWidget(m_ui->settingsTab);
+    rebuildProfilesList(m_hasInitialProfile ? deriveFromPreviousMeta() : autoGeneratedMeta());
+    enableControls(false);
     updateGenerator();
 }
 
 void PasswordGeneratorWidget::saveSettings()
 {
-    // Password config
-    config()->set(Config::PasswordGenerator_LowerCase, m_ui->checkBoxLower->isChecked());
-    config()->set(Config::PasswordGenerator_UpperCase, m_ui->checkBoxUpper->isChecked());
-    config()->set(Config::PasswordGenerator_Numbers, m_ui->checkBoxNumbers->isChecked());
-    config()->set(Config::PasswordGenerator_EASCII, m_ui->checkBoxExtASCII->isChecked());
-
-    config()->set(Config::PasswordGenerator_AdvancedMode, m_ui->buttonAdvancedMode->isChecked());
-    if (m_ui->buttonAdvancedMode->isChecked()) {
-        config()->set(Config::PasswordGenerator_Logograms, m_ui->checkBoxSpecialChars->isChecked());
-    } else {
-        config()->set(Config::PasswordGenerator_SpecialChars, m_ui->checkBoxSpecialChars->isChecked());
-    }
-    config()->set(Config::PasswordGenerator_Braces, m_ui->checkBoxBraces->isChecked());
-    config()->set(Config::PasswordGenerator_Punctuation, m_ui->checkBoxPunctuation->isChecked());
-    config()->set(Config::PasswordGenerator_Quotes, m_ui->checkBoxQuotes->isChecked());
-    config()->set(Config::PasswordGenerator_Dashes, m_ui->checkBoxDashes->isChecked());
-    config()->set(Config::PasswordGenerator_Math, m_ui->checkBoxMath->isChecked());
-
-    config()->set(Config::PasswordGenerator_AdditionalChars, m_ui->editAdditionalChars->text());
-    config()->set(Config::PasswordGenerator_ExcludedChars, m_ui->editExcludedChars->text());
-    config()->set(Config::PasswordGenerator_ExcludeAlike, m_ui->checkBoxExcludeAlike->isChecked());
-    config()->set(Config::PasswordGenerator_EnsureEvery, m_ui->checkBoxEnsureEvery->isChecked());
-    config()->set(Config::PasswordGenerator_Length, m_ui->spinBoxLength->value());
+    // The password options are kept in profiles, not here
 
     // Diceware config
     config()->set(Config::PasswordGenerator_WordCount, m_ui->spinBoxWordCount->value());
@@ -230,13 +286,16 @@ void PasswordGeneratorWidget::saveSettings()
     config()->set(Config::PasswordGenerator_Type, m_ui->tabWidget->currentIndex());
 }
 
-void PasswordGeneratorWidget::setPasswordLength(int length)
+void PasswordGeneratorWidget::setInitialPassword(const QString& password)
 {
-    if (length > 0) {
-        m_ui->spinBoxLength->setValue(length);
-    } else {
-        m_ui->spinBoxLength->setValue(config()->get(Config::PasswordGenerator_Length).toInt());
+    if (password.isEmpty()) {
+        return;
     }
+    m_hasInitialProfile = true;
+    m_initialProfile = PwProfile::deriveFromPassword(password);
+    rebuildProfilesList(deriveFromPreviousMeta());
+    enableControls(false);
+    updateGenerator();
 }
 
 void PasswordGeneratorWidget::setStandaloneMode(bool standalone)
@@ -255,15 +314,397 @@ QString PasswordGeneratorWidget::getGeneratedPassword()
     return m_ui->editNewPassword->text();
 }
 
+PwProfile PasswordGeneratorWidget::currentProfile() const
+{
+    PwProfile p;
+    p.name = m_ui->comboProfiles->currentText();
+    p.generatorType = m_ui->radioPattern->isChecked() ? PwProfile::GeneratorType::Pattern
+                                                      : PwProfile::GeneratorType::CharSet;
+    p.length = m_ui->spinBoxLength->value();
+
+    PwCharSet& pcs = p.charSet;
+    pcs.clear();
+    if (m_ui->checkUpperCase->isChecked()) {
+        pcs.add(PwCharSet::UpperCase);
+    }
+    if (m_ui->checkLowerCase->isChecked()) {
+        pcs.add(PwCharSet::LowerCase);
+    }
+    if (m_ui->checkDigits->isChecked()) {
+        pcs.add(PwCharSet::Digits);
+    }
+    if (m_ui->checkSpecial->isChecked()) {
+        pcs.add(PwCharSet::Special);
+    }
+    if (m_ui->checkLatin1S->isChecked()) {
+        pcs.add(PwCharSet::Latin1S);
+    }
+    if (m_ui->checkMinus->isChecked()) {
+        pcs.add(QChar('-'));
+    }
+    if (m_ui->checkUnderline->isChecked()) {
+        pcs.add(QChar('_'));
+    }
+    if (m_ui->checkSpace->isChecked()) {
+        pcs.add(QChar(' '));
+    }
+    if (m_ui->checkBrackets->isChecked()) {
+        pcs.add(PwCharSet::Brackets);
+    }
+    pcs.add(m_ui->editCustomChars->text());
+
+    p.pattern = m_ui->editPattern->text();
+    p.patternPermutePassword = m_ui->checkPatternPermute->isChecked();
+    p.collectUserEntropy = m_ui->checkEntropy->isChecked();
+    p.noRepeatingCharacters = m_ui->checkNoRepeat->isChecked();
+    p.excludeLookAlike = m_ui->checkExcludeLookAlike->isChecked();
+    p.excludeCharacters = m_ui->editExcludeChars->text();
+    return p;
+}
+
+void PasswordGeneratorWidget::setProfileOptions(const PwProfile& profile)
+{
+    UpdateBlocker blocker(m_blockUiUpdate);
+
+    m_ui->radioCharSet->setChecked(profile.generatorType != PwProfile::GeneratorType::Pattern);
+    m_ui->radioPattern->setChecked(profile.generatorType == PwProfile::GeneratorType::Pattern);
+
+    m_ui->spinBoxLength->setValue(profile.length);
+
+    PwCharSet pcs(profile.charSet.toString());
+    m_ui->checkUpperCase->setChecked(pcs.removeIfAllExist(PwCharSet::UpperCase));
+    m_ui->checkLowerCase->setChecked(pcs.removeIfAllExist(PwCharSet::LowerCase));
+    m_ui->checkDigits->setChecked(pcs.removeIfAllExist(PwCharSet::Digits));
+    m_ui->checkSpecial->setChecked(pcs.removeIfAllExist(PwCharSet::Special));
+    m_ui->checkLatin1S->setChecked(pcs.removeIfAllExist(PwCharSet::Latin1S));
+    m_ui->checkMinus->setChecked(pcs.removeIfAllExist(QStringLiteral("-")));
+    m_ui->checkUnderline->setChecked(pcs.removeIfAllExist(QStringLiteral("_")));
+    m_ui->checkSpace->setChecked(pcs.removeIfAllExist(QStringLiteral(" ")));
+    m_ui->checkBrackets->setChecked(pcs.removeIfAllExist(PwCharSet::Brackets));
+    m_ui->editCustomChars->setText(pcs.toString());
+
+    m_ui->editPattern->setText(profile.pattern);
+    m_ui->checkPatternPermute->setChecked(profile.patternPermutePassword);
+    m_ui->checkEntropy->setChecked(profile.collectUserEntropy);
+    m_ui->checkNoRepeat->setChecked(profile.noRepeatingCharacters);
+    m_ui->checkExcludeLookAlike->setChecked(profile.excludeLookAlike);
+    m_ui->editExcludeChars->setText(profile.excludeCharacters);
+}
+
+void PasswordGeneratorWidget::rebuildProfilesList(const QString& select)
+{
+    UpdateBlocker blocker(m_blockUiUpdate);
+
+    int selectIndex = -1;
+    const PwProfile* selectProfile = nullptr;
+
+    const QList<PwProfile> profiles = PwProfiles::allProfiles();
+    const PwProfile autoProfile = PwProfiles::autoGeneratedProfile();
+
+    auto* combo = m_ui->comboProfiles;
+    combo->clear();
+
+    auto addItem = [&](const QString& name, const PwProfile* profile) {
+        combo->addItem(name);
+        if (name == select) {
+            selectIndex = combo->count() - 1;
+            selectProfile = profile;
+        }
+    };
+
+    addItem(customMeta(), nullptr);
+    if (m_hasInitialProfile) {
+        addItem(deriveFromPreviousMeta(), &m_initialProfile);
+    }
+    addItem(autoGeneratedMeta(), &autoProfile);
+    for (const auto& profile : profiles) {
+        addItem(profile.name, &profile);
+    }
+
+    combo->setCurrentIndex(selectIndex >= 0 ? selectIndex : 0);
+    if (selectProfile) {
+        setProfileOptions(*selectProfile);
+    }
+}
+
+void PasswordGeneratorWidget::enableControls(bool switchToCustomProfile)
+{
+    if (m_blockUiUpdate != 0) {
+        return;
+    }
+    UpdateBlocker blocker(m_blockUiUpdate);
+
+    if (switchToCustomProfile) {
+        m_ui->comboProfiles->setCurrentIndex(0);
+    }
+
+    const QString profile = m_ui->comboProfiles->currentText();
+    m_ui->buttonProfileDelete->setEnabled(profile != customMeta() && profile != deriveFromPreviousMeta()
+                                          && profile != autoGeneratedMeta() && !PwProfiles::isBuiltInProfile(profile));
+
+    const bool charSet = m_ui->radioCharSet->isChecked();
+    for (auto* w : std::initializer_list<QWidget*>{m_ui->labelLength,
+                                                   m_ui->spinBoxLength,
+                                                   m_ui->checkUpperCase,
+                                                   m_ui->checkLowerCase,
+                                                   m_ui->checkDigits,
+                                                   m_ui->checkMinus,
+                                                   m_ui->checkUnderline,
+                                                   m_ui->checkSpace,
+                                                   m_ui->checkSpecial,
+                                                   m_ui->checkBrackets,
+                                                   m_ui->checkLatin1S,
+                                                   m_ui->labelCustomChars,
+                                                   m_ui->editCustomChars}) {
+        w->setEnabled(charSet);
+    }
+
+    const bool pattern = m_ui->radioPattern->isChecked();
+    m_ui->editPattern->setEnabled(pattern);
+    m_ui->checkPatternPermute->setEnabled(pattern);
+
+    const bool reducing = m_ui->checkExcludeLookAlike->isChecked() || m_ui->checkNoRepeat->isChecked()
+                          || !m_ui->editExcludeChars->text().isEmpty();
+    m_ui->optionsTabWidget->setTabText(m_ui->optionsTabWidget->indexOf(m_ui->advancedTab),
+                                       reducing ? m_advancedTabText + " (!)" : m_advancedTabText);
+}
+
+void PasswordGeneratorWidget::optionChanged()
+{
+    if (m_blockUiUpdate != 0) {
+        return;
+    }
+    enableControls(true);
+    updateGenerator();
+}
+
+void PasswordGeneratorWidget::profileSelected()
+{
+    if (m_blockUiUpdate != 0) {
+        return;
+    }
+
+    const QString name = m_ui->comboProfiles->currentText();
+    if (name == customMeta()) {
+        // Keep the current settings
+    } else if (name == deriveFromPreviousMeta()) {
+        setProfileOptions(m_initialProfile);
+    } else if (name == autoGeneratedMeta()) {
+        setProfileOptions(PwProfiles::autoGeneratedProfile());
+    } else {
+        const auto profiles = PwProfiles::allProfiles();
+        const int i = PwProfiles::findProfile(profiles, name, Qt::CaseSensitive);
+        if (i >= 0) {
+            setProfileOptions(profiles[i]);
+        }
+    }
+
+    enableControls(false);
+    updateGenerator();
+}
+
+void PasswordGeneratorWidget::saveProfile()
+{
+    QStringList names{autoGeneratedMeta()};
+    for (const auto& p : PwProfiles::userProfiles()) {
+        names << p.name;
+    }
+
+    // As KeePass 2.x: the name field starts empty
+    QInputDialog dialog(this);
+    dialog.setWindowTitle(tr("Save as Profile"));
+    dialog.setLabelText(tr("Enter a name for the new profile or select an existing profile to overwrite it:"));
+    dialog.setComboBoxItems(names);
+    dialog.setComboBoxEditable(true);
+    dialog.setTextValue(QString());
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QString name = dialog.textValue().trimmed();
+
+    if (name.isEmpty() || name.compare(customMeta(), Qt::CaseInsensitive) == 0
+        || name.compare(deriveFromPreviousMeta(), Qt::CaseInsensitive) == 0 || PwProfiles::isBuiltInProfile(name)) {
+        MessageBox::warning(this, tr("Save as Profile"), tr("The entered name is invalid and cannot be used."));
+        return;
+    }
+
+    PwProfile profile = currentProfile();
+    profile.name = name;
+
+    if (name.compare(autoGeneratedMeta(), Qt::CaseInsensitive) == 0) {
+        PwProfiles::setAutoGeneratedProfile(profile);
+        rebuildProfilesList(autoGeneratedMeta());
+    } else {
+        auto profiles = PwProfiles::userProfiles();
+        const int i = PwProfiles::findProfile(profiles, name, Qt::CaseInsensitive);
+        if (i >= 0) {
+            profiles[i] = profile;
+        } else {
+            profiles << profile;
+        }
+        PwProfiles::setUserProfiles(profiles);
+        rebuildProfilesList(name);
+    }
+    enableControls(false);
+}
+
+void PasswordGeneratorWidget::deleteProfile()
+{
+    const QString name = m_ui->comboProfiles->currentText();
+    if (name == customMeta() || name == deriveFromPreviousMeta() || name == autoGeneratedMeta()
+        || PwProfiles::isBuiltInProfile(name)) {
+        return;
+    }
+
+    auto profiles = PwProfiles::userProfiles();
+    const int i = PwProfiles::findProfile(profiles, name, Qt::CaseSensitive);
+    if (i < 0) {
+        return;
+    }
+    profiles.removeAt(i);
+    PwProfiles::setUserProfiles(profiles);
+
+    rebuildProfilesList(customMeta());
+    enableControls(false);
+}
+
+void PasswordGeneratorWidget::importProfiles()
+{
+    const QString filter = QString("%1 (*.xml);;%2 (*)").arg(tr("KeePass 2.x configuration"), tr("All files"));
+    const QString filePath =
+        fileDialog()->getOpenFileName(this, tr("Import Password Generator Profiles"), "", filter);
+    if (filePath.isEmpty()) {
+        return;
+    }
+
+    const auto imported = PwProfiles::readKeePassConfig(filePath);
+    if (!imported.errorString.isEmpty()) {
+        MessageBox::critical(this,
+                             tr("Import Password Generator Profiles"),
+                             tr("The profiles could not be read:\n%1").arg(imported.errorString));
+        return;
+    }
+
+    if (imported.userProfiles.isEmpty() && !imported.hasAutoProfile) {
+        QString text = tr("The file contains no password generator profiles.");
+        if (!imported.skippedProfiles.isEmpty()) {
+            text += "\n\n"
+                    + tr("These profiles use a plugin algorithm and were skipped:\n%1")
+                          .arg(imported.skippedProfiles.join("\n"));
+        }
+        MessageBox::information(this, tr("Import Password Generator Profiles"), text);
+        return;
+    }
+
+    // Profiles with the same name are replaced
+    auto profiles = PwProfiles::userProfiles();
+    int count = 0;
+    QStringList builtInNames;
+    for (const auto& p : imported.userProfiles) {
+        if (PwProfiles::isBuiltInProfile(p.name)) {
+            builtInNames << p.name;
+            continue;
+        }
+        const int i = PwProfiles::findProfile(profiles, p.name, Qt::CaseInsensitive);
+        if (i >= 0) {
+            profiles[i] = p;
+        } else {
+            profiles << p;
+        }
+        ++count;
+    }
+    PwProfiles::setUserProfiles(profiles);
+
+    bool autoReplaced = false;
+    if (imported.hasAutoProfile) {
+        auto answer = MessageBox::question(
+            this,
+            tr("Import Password Generator Profiles"),
+            tr("The file also contains settings for %1.\nDo you want to replace the current settings with them?")
+                .arg(autoGeneratedMeta()),
+            MessageBox::Replace | MessageBox::Cancel,
+            MessageBox::Cancel);
+        if (answer == MessageBox::Replace) {
+            PwProfiles::setAutoGeneratedProfile(imported.autoProfile);
+            autoReplaced = true;
+        }
+    }
+
+    QString text = tr("%n profile(s) imported.", "", count);
+    if (autoReplaced) {
+        text += "\n" + tr("The settings for %1 were replaced.").arg(autoGeneratedMeta());
+    }
+    if (!imported.skippedProfiles.isEmpty()) {
+        text += "\n\n"
+                + tr("These profiles use a plugin algorithm and were skipped:\n%1")
+                      .arg(imported.skippedProfiles.join("\n"));
+    }
+    if (!builtInNames.isEmpty()) {
+        text += "\n\n"
+                + tr("These profiles have the name of a built-in profile and were skipped:\n%1")
+                      .arg(builtInNames.join("\n"));
+    }
+    MessageBox::information(this, tr("Import Password Generator Profiles"), text);
+
+    rebuildProfilesList(m_ui->comboProfiles->currentText());
+    enableControls(false);
+}
+
+void PasswordGeneratorWidget::generatePassword(const QByteArray& userEntropy)
+{
+    QString error;
+    const QString password = PwGenerator::generateAcceptable(
+        currentProfile(), userEntropy, nullptr, &error, [this](const QString& pw) {
+            return askAcceptPlaceholderPassword(this, pw);
+        });
+
+    m_lastError = error;
+    m_generatedWithEntropy = !userEntropy.isEmpty() && error.isEmpty();
+    if (m_ui->editNewPassword->text() == password) {
+        updatePasswordStrength();
+    } else {
+        m_ui->editNewPassword->setText(password);
+    }
+}
+
 void PasswordGeneratorWidget::regeneratePassword()
 {
     if (m_ui->tabWidget->currentIndex() == Password) {
-        if (m_passwordGenerator->isValid()) {
-            m_ui->editNewPassword->setText(m_passwordGenerator->generatePassword());
-        }
+        generatePassword({});
     } else {
+        m_lastError.clear();
+        m_generatedWithEntropy = false;
         m_ui->editNewPassword->setText(m_dicewareGenerator->generatePassphrase());
     }
+}
+
+void PasswordGeneratorWidget::generateClicked()
+{
+    if (m_ui->tabWidget->currentIndex() == Password && m_ui->checkEntropy->isChecked()) {
+        // As KeePass 2.x: when the entropy dialog is cancelled, the password is
+        // generated without user entropy
+        QByteArray entropy = EntropyDialog::collectEntropyIfEnabled(currentProfile(), this);
+        generatePassword(entropy);
+        entropy.fill('\0');
+        return;
+    }
+    regeneratePassword();
+}
+
+bool PasswordGeneratorWidget::ensureUserEntropy()
+{
+    if (m_ui->tabWidget->currentIndex() != Password || !m_ui->checkEntropy->isChecked() || m_generatedWithEntropy) {
+        return true;
+    }
+
+    QByteArray entropy = EntropyDialog::collectEntropyIfEnabled(currentProfile(), this);
+    if (entropy.isEmpty()) {
+        // Cancelled: as KeePass 2.x, use a password without user entropy
+        return true;
+    }
+    generatePassword(entropy);
+    entropy.fill('\0');
+    return !m_ui->editNewPassword->text().isEmpty();
 }
 
 void PasswordGeneratorWidget::updateButtonsEnabled(const QString& password)
@@ -276,16 +717,20 @@ void PasswordGeneratorWidget::updateButtonsEnabled(const QString& password)
 
 void PasswordGeneratorWidget::updatePasswordStrength()
 {
+    const bool passwordTab = m_ui->tabWidget->currentIndex() != Diceware;
+
     // Calculate the password / passphrase health
     PasswordHealth passwordHealth(0);
-    if (m_ui->tabWidget->currentIndex() == Diceware) {
+    if (!passwordTab) {
         passwordHealth.init(m_dicewareGenerator->estimateEntropy());
     } else {
         passwordHealth = PasswordHealth(m_ui->editNewPassword->text());
     }
 
     // Update the entropy text labels
-    m_ui->entropyLabel->setText(tr("Entropy: %1 bit").arg(QString::number(passwordHealth.entropy(), 'f', 2)));
+    const QString entropy = passwordTab ? QString::number(qRound(passwordHealth.entropy()))
+                                        : QString::number(passwordHealth.entropy(), 'f', 2);
+    m_ui->entropyLabel->setText(tr("Entropy: %1 bit").arg(entropy));
     m_ui->entropyProgressBar->setValue(std::min(int(passwordHealth.entropy()), m_ui->entropyProgressBar->maximum()));
 
     // Update the visual strength meter
@@ -319,6 +764,11 @@ void PasswordGeneratorWidget::updatePasswordStrength()
         m_ui->strengthLabel->setText(tr("Password Quality: %1").arg(tr("Excellent", "Password quality")));
         break;
     }
+
+    // Show why no password was generated
+    if (passwordTab && m_ui->editNewPassword->text().isEmpty() && !m_lastError.isEmpty()) {
+        m_ui->strengthLabel->setText(m_lastError.section("\n\n", -1));
+    }
 }
 
 void PasswordGeneratorWidget::updatePasswordLengthLabel(const QString& password)
@@ -328,6 +778,10 @@ void PasswordGeneratorWidget::updatePasswordLengthLabel(const QString& password)
 
 void PasswordGeneratorWidget::applyPassword()
 {
+    if (!ensureUserEntropy()) {
+        return;
+    }
+    stopPreview();
     saveSettings();
     m_passwordGenerated = true;
     emit appliedPassword(m_ui->editNewPassword->text());
@@ -336,21 +790,10 @@ void PasswordGeneratorWidget::applyPassword()
 
 void PasswordGeneratorWidget::copyPassword()
 {
+    if (!ensureUserEntropy()) {
+        return;
+    }
     clipboard()->setText(m_ui->editNewPassword->text());
-}
-
-void PasswordGeneratorWidget::passwordLengthChanged(int length)
-{
-    m_ui->spinBoxLength->blockSignals(true);
-    m_ui->sliderLength->blockSignals(true);
-
-    m_ui->spinBoxLength->setValue(length);
-    m_ui->sliderLength->setValue(length);
-
-    m_ui->spinBoxLength->blockSignals(false);
-    m_ui->sliderLength->blockSignals(false);
-
-    updateGenerator();
 }
 
 void PasswordGeneratorWidget::passphraseLengthChanged(int length)
@@ -457,137 +900,14 @@ void PasswordGeneratorWidget::addWordList()
     updateGenerator();
 }
 
-void PasswordGeneratorWidget::setAdvancedMode(bool advanced)
-{
-    saveSettings();
-
-    if (advanced) {
-        m_ui->checkBoxSpecialChars->setText("# $ % && @ ^ ` ~");
-        m_ui->checkBoxSpecialChars->setToolTip(tr("Logograms"));
-        m_ui->checkBoxSpecialChars->setChecked(config()->get(Config::PasswordGenerator_Logograms).toBool());
-    } else {
-        m_ui->checkBoxSpecialChars->setText("/ * + && …");
-        m_ui->checkBoxSpecialChars->setToolTip(tr("Special Characters"));
-        m_ui->checkBoxSpecialChars->setChecked(config()->get(Config::PasswordGenerator_SpecialChars).toBool());
-    }
-
-    m_ui->advancedContainer->setVisible(advanced);
-    m_ui->checkBoxBraces->setVisible(advanced);
-    m_ui->checkBoxPunctuation->setVisible(advanced);
-    m_ui->checkBoxQuotes->setVisible(advanced);
-    m_ui->checkBoxMath->setVisible(advanced);
-    m_ui->checkBoxDashes->setVisible(advanced);
-
-    if (!m_standalone) {
-        QTimer::singleShot(50, this, [this] { adjustSize(); });
-    }
-}
-
-void PasswordGeneratorWidget::excludeHexChars()
-{
-    m_ui->editExcludedChars->setText("GHIJKLMNOPQRSTUVWXYZ");
-    m_ui->checkBoxNumbers->setChecked(true);
-    m_ui->checkBoxUpper->setChecked(true);
-
-    m_ui->checkBoxLower->setChecked(false);
-    m_ui->checkBoxSpecialChars->setChecked(false);
-    m_ui->checkBoxExtASCII->setChecked(false);
-    m_ui->checkBoxPunctuation->setChecked(false);
-    m_ui->checkBoxQuotes->setChecked(false);
-    m_ui->checkBoxDashes->setChecked(false);
-    m_ui->checkBoxMath->setChecked(false);
-    m_ui->checkBoxBraces->setChecked(false);
-
-    updateGenerator();
-}
-
-PasswordGenerator::CharClasses PasswordGeneratorWidget::charClasses()
-{
-    PasswordGenerator::CharClasses classes;
-
-    if (m_ui->checkBoxLower->isChecked()) {
-        classes |= PasswordGenerator::LowerLetters;
-    }
-
-    if (m_ui->checkBoxUpper->isChecked()) {
-        classes |= PasswordGenerator::UpperLetters;
-    }
-
-    if (m_ui->checkBoxNumbers->isChecked()) {
-        classes |= PasswordGenerator::Numbers;
-    }
-
-    if (m_ui->checkBoxExtASCII->isChecked()) {
-        classes |= PasswordGenerator::EASCII;
-    }
-
-    if (!m_ui->buttonAdvancedMode->isChecked()) {
-        if (m_ui->checkBoxSpecialChars->isChecked()) {
-            classes |= PasswordGenerator::SpecialCharacters;
-        }
-    } else {
-        if (m_ui->checkBoxBraces->isChecked()) {
-            classes |= PasswordGenerator::Braces;
-        }
-
-        if (m_ui->checkBoxPunctuation->isChecked()) {
-            classes |= PasswordGenerator::Punctuation;
-        }
-
-        if (m_ui->checkBoxQuotes->isChecked()) {
-            classes |= PasswordGenerator::Quotes;
-        }
-
-        if (m_ui->checkBoxDashes->isChecked()) {
-            classes |= PasswordGenerator::Dashes;
-        }
-
-        if (m_ui->checkBoxMath->isChecked()) {
-            classes |= PasswordGenerator::Math;
-        }
-
-        if (m_ui->checkBoxSpecialChars->isChecked()) {
-            classes |= PasswordGenerator::Logograms;
-        }
-    }
-
-    return classes;
-}
-
-PasswordGenerator::GeneratorFlags PasswordGeneratorWidget::generatorFlags()
-{
-    PasswordGenerator::GeneratorFlags flags;
-
-    if (m_ui->buttonAdvancedMode->isChecked()) {
-        if (m_ui->checkBoxExcludeAlike->isChecked()) {
-            flags |= PasswordGenerator::ExcludeLookAlike;
-        }
-
-        if (m_ui->checkBoxEnsureEvery->isChecked()) {
-            flags |= PasswordGenerator::CharFromEveryGroup;
-        }
-    }
-
-    return flags;
-}
-
 void PasswordGeneratorWidget::updateGenerator()
 {
+    if (m_blockUiUpdate != 0) {
+        return;
+    }
+
     if (m_ui->tabWidget->currentIndex() == Password) {
-        auto classes = charClasses();
-        auto flags = generatorFlags();
-
-        m_passwordGenerator->setLength(m_ui->spinBoxLength->value());
-        if (m_ui->buttonAdvancedMode->isChecked()) {
-            m_passwordGenerator->setCharClasses(classes);
-            m_passwordGenerator->setCustomCharacterSet(m_ui->editAdditionalChars->text());
-            m_passwordGenerator->setExcludedCharacterSet(m_ui->editExcludedChars->text());
-        } else {
-            m_passwordGenerator->setCharClasses(classes);
-        }
-        m_passwordGenerator->setFlags(flags);
-
-        m_ui->buttonGenerate->setEnabled(m_passwordGenerator->isValid());
+        m_ui->buttonGenerate->setEnabled(true);
     } else {
         m_dicewareGenerator->setWordCase(
             static_cast<PassphraseGenerator::PassphraseWordCase>(m_ui->wordCaseComboBox->currentData().toInt()));
@@ -609,4 +929,118 @@ void PasswordGeneratorWidget::updateGenerator()
     }
 
     regeneratePassword();
+}
+
+void PasswordGeneratorWidget::optionsTabChanged()
+{
+    stopPreview();
+    if (m_ui->optionsTabWidget->currentWidget() == m_ui->previewTab) {
+        startPreview();
+    }
+}
+
+void PasswordGeneratorWidget::startPreview()
+{
+    m_ui->textPreview->setPlainText(tr("Please wait") + "...");
+    setEstimatedQuality(0, 0, false);
+
+    m_previewProfile = currentProfile();
+    // As KeePass 2.x: the stand-alone generator collects the user entropy for the preview
+    m_previewEntropy = m_standalone ? EntropyDialog::collectEntropyIfEnabled(m_previewProfile, this) : QByteArray();
+    m_previewList.clear();
+    m_previewQualitySum = 0;
+    m_previewCount = 0;
+    m_previewAcceptAlways = false;
+    m_previewBusy = false;
+    m_previewElapsed.start();
+    m_previewTimer.start();
+}
+
+void PasswordGeneratorWidget::stopPreview()
+{
+    m_previewTimer.stop();
+    m_previewEntropy.fill('\0');
+    m_previewEntropy.clear();
+}
+
+void PasswordGeneratorWidget::previewStep()
+{
+    if (m_previewBusy) {
+        return;
+    }
+    m_previewBusy = true;
+
+    bool finished = false;
+    QElapsedTimer slice;
+    slice.start();
+    while (slice.elapsed() < PreviewSliceMs) {
+        if (m_previewElapsed.elapsed() >= PreviewDurationMs && m_previewCount >= 2) {
+            finished = true;
+            break;
+        }
+
+        const bool acceptAlwaysBefore = m_previewAcceptAlways;
+        QString error;
+        // The timer must not run while a question is shown
+        m_previewTimer.stop();
+        const QString password = PwGenerator::generateAcceptable(
+            m_previewProfile,
+            m_previewEntropy,
+            nullptr,
+            &error,
+            [this](const QString& pw) { return askAcceptPlaceholderPassword(this, pw); },
+            &m_previewAcceptAlways);
+        if (m_ui->optionsTabWidget->currentWidget() != m_ui->previewTab) {
+            // The user left the preview while a question was shown
+            m_previewBusy = false;
+            return;
+        }
+        m_previewTimer.start();
+        if (m_previewAcceptAlways && !acceptAlwaysBefore) {
+            m_previewElapsed.restart(); // The question took time
+        }
+
+        if (!error.isEmpty()) {
+            m_previewList = QStringList{error};
+            m_previewQualitySum = -1;
+            finished = true;
+            break;
+        }
+
+        if (m_previewQualitySum >= 0) {
+            if (PwGenerator::hasPlaceholderVariant(password, nullptr)) {
+                m_previewQualitySum = -1;
+            } else {
+                m_previewQualitySum += QualityEstimation::estimatePasswordBits(password);
+            }
+        }
+
+        if (m_previewCount < MaxPreviewPasswords) {
+            m_previewList << password;
+            if (m_previewCount == (MaxPreviewPasswords - 1)) {
+                m_ui->textPreview->setPlainText(m_previewList.join("\n"));
+            }
+        }
+        ++m_previewCount;
+    }
+
+    if (finished) {
+        stopPreview();
+        m_ui->textPreview->setPlainText(m_previewList.join("\n"));
+        setEstimatedQuality(m_previewQualitySum, m_previewCount, true);
+    } else {
+        setEstimatedQuality(m_previewQualitySum, m_previewCount, false);
+    }
+    m_previewBusy = false;
+}
+
+void PasswordGeneratorWidget::setEstimatedQuality(qint64 qualitySum, int count, bool final)
+{
+    const bool hasSum = qualitySum >= 0;
+    const QString bits = (hasSum && count != 0)
+                             ? QString::number(qRound64(static_cast<double>(qualitySum) / count))
+                             : QStringLiteral("?");
+    m_ui->labelQuality->setText(tr("Average estimated quality: %1 bits").arg(bits)
+                                + (final ? QStringLiteral(".") : QStringLiteral("... ") + tr("Please wait") + "..."));
+    m_ui->labelQuality->setEnabled(hasSum);
 }
