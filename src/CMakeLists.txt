@@ -545,9 +545,11 @@ if(UNIX AND NOT APPLE AND KEEPASSXC_DIST_TYPE STREQUAL "Native")
             "KeePass KDBX databases. It replaces the keepassxc packages of the\n"
             "distribution.")
     # dpkg-shlibdeps finds the shared libraries. The Qt SVG plugins are loaded at run
-    # time, so they are not found that way. The application icons need them.
+    # time, so they are not found that way. The application icons need them. Newer
+    # releases put the plugins in qt6-svg-plugins. Older releases, for example
+    # Ubuntu 24.04, put them in libqt6svg6.
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-svg-plugins")
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-svg-plugins | libqt6svg6")
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-wayland")
     # Remove the keepassxc packages of the distribution on install. Use a different
     # package name, so that apt does not replace this package with a newer one of them.
