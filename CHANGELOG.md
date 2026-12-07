@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.8.1 (fork, 2026-12-06)
+
+This version is a fork of KeePassXC. It adds these KeePass 2.x functions.
+
+### New Features
+- Add Database > Synchronize, which works as File > Synchronize of KeePass 2.x
+- Add the KeePass 2.x trigger system
+- Add the KeePass 2.x password generator: character set and pattern generation, profiles, import of KeePass profiles, preview, entropy dialog and the profile menu on password fields
+- Linux: Add a Debian package (keepassxc-fork) for the native build
+
+### Major Changes
+- Use the KeePass 2.x password quality estimation in place of zxcvbn
+
 ## 2.8.0-beta1 (2026-09-23)
 
 ### New Features
