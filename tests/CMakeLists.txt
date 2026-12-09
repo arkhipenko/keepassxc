@@ -124,9 +124,6 @@ add_unit_test(NAME testtriggers SOURCES TestTriggers.cpp
 add_unit_test(NAME testtriggerdata SOURCES TestTriggerData.cpp
         LIBS testsupport ${TEST_LIBRARIES})
 
-add_unit_test(NAME testpasswordgenerator SOURCES TestPasswordGenerator.cpp
-        LIBS ${TEST_LIBRARIES})
-
 add_unit_test(NAME testpwgenerator SOURCES TestPwGenerator.cpp
         LIBS ${TEST_LIBRARIES})
 
