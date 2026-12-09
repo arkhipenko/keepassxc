@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.8.3 (fork, 2026-12-08)
+
+### Major Changes
+- Remove the old KeePassXC password generator. The KeePass 2.x password generator is now the only password generator. The passphrase generator stays.
+- Remove the 17 settings of the old password generator. KeePassXC ignores them in an existing settings file.
+
+### Improvements
+- Triggers: The user guide explains how to prevent an endless loop, for example in a trigger that synchronizes the database after each save
+- README: Add a section that describes the fork
+
 ## 2.8.2 (fork, 2026-12-07)
 
 ### New Features

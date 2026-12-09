@@ -10,6 +10,17 @@
 
 [KeePassXC](https://keepassxc.org) is a modern, secure, and open-source password manager that stores and manages your most sensitive information. You can run KeePassXC on Windows, macOS, and Linux systems. KeePassXC is for people with extremely high demands of secure personal data management. It saves many different types of information, such as usernames, passwords, URLs, attachments, and notes in an offline, encrypted file that can be stored in any location, including private and public cloud solutions. For easy identification and management, user-defined titles and icons can be specified for entries. In addition, entries are sorted into customizable groups. An integrated search function allows you to use advanced patterns to easily find any entry in your database. A customizable, fast, and easy-to-use password generator utility allows you to create passwords with any combination of characters or easy to remember passphrases.
 
+## About This Fork
+
+This repository is a fork of KeePassXC. It adds these functions of KeePass 2.x:
+
+* Database synchronization: _Database_ -> _Synchronize_ works as _File_ -> _Synchronize_ of KeePass 2.x. Deletions in one file reach the other file. See [DatabaseOperations.adoc](./docs/topics/DatabaseOperations.adoc).
+* The KeePass 2.x trigger system: events, conditions and actions. You can copy triggers from KeePass and paste them into KeePassXC, and the reverse. See [Triggers.adoc](./docs/topics/Triggers.adoc).
+* The KeePass 2.x password generator: character sets, patterns, profiles, import of KeePass profiles and the KeePass password quality estimate. `keepassxc-cli` uses the same generator. It replaces the password generator of KeePassXC. The passphrase generator of KeePassXC stays. See [PasswordGenerator.adoc](./docs/topics/PasswordGenerator.adoc).
+* Linux: a Debian package with the name `keepassxc-fork`. It replaces the `keepassxc` packages of the distribution.
+
+The fork releases are on the [releases page of the fork](https://github.com/arkhipenko/keepassxc/releases). The KeePassXC team does not support this fork. Do not report problems with these functions to the KeePassXC project.
+
 ## Quick Start
 
 The [QuickStart Guide](https://keepassxc.org/docs/KeePassXC_GettingStarted.html) gets you started using KeePassXC on your Windows, macOS, or Linux computer using pre-compiled binaries from the [downloads page](https://keepassxc.org/download). Additionally, individual Linux distributions may ship their own versions, so please check your distribution's package list to see if KeePassXC is available. Detailed documentation is available in the [User Guide](https://keepassxc.org/docs/KeePassXC_UserGuide.html).
