@@ -102,6 +102,18 @@ The database events have a file filter (_File/URL - Comparison_ and _File/URL - 
 
 When an action fails, KeePassXC shows _Trigger execution failed_ and the remaining triggers of that event do not run.
 
+=== Preventing Endless Loops
+An action can cause the event that started its trigger. Then the trigger starts again, and again, without an end. KeePassXC does not stop such a loop. KeePass 2.x does not stop it either. KeePassXC then stops responding, or the trigger seems to do nothing.
+
+For example, a synchronization saves the database. A trigger with the event _Saved database file_ and the action _Synchronize active database with a file/URL_ thus starts itself again. Because of the loop, the other file never gets the changes.
+
+To prevent a loop, turn the trigger off before the action and on again after it. Example, synchronize after each save:
+
+* Event: _Saved database file_. To synchronize only one database, set _File/URL - Comparison_ to _Equals_ and _File/URL - Filter_ to the path of that database.
+* Action 1: _Change trigger on/off state_. _Trigger name_: empty (the current trigger). _New state_: _Off_.
+* Action 2: _Synchronize active database with a file/URL_. _File/URL_: the path of the other file.
+* Action 3: _Change trigger on/off state_. _Trigger name_: empty. _New state_: _On_.
+
 === Placeholders
 You can use placeholders in most parameters. KeePassXC replaces them before the trigger uses the parameter. The entry is the selected entry of the active database.
 

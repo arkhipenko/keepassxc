@@ -92,6 +92,7 @@ private slots:
     void testDatabaseEvents();
     void testToolbarButtons();
     void testSynchronizeErrorOptions();
+    void testSynchronizeAfterSave();
     void testActionExecuteCommand();
     void testActionSaveCloseActivate();
     void testActionOpenDatabase();
@@ -537,6 +538,41 @@ void TestGuiTriggers::testSynchronizeErrorOptions()
     // Silent: no error message
     QTest::qWait(100);
     QVERIFY(!messageShown("Synchronization failed"));
+}
+
+void TestGuiTriggers::testSynchronizeAfterSave()
+{
+    // A synchronization saves the database, so this trigger turns itself off around the synchronization.
+    // Without the two state actions it starts itself again without an end, as in KeePass.
+    const QString other = m_dir->filePath("other.kdbx");
+    QVERIFY(QFile::copy(m_dbFilePath, other));
+    installTriggers(
+        {makeTrigger("Synchronize after save",
+                     TriggerIds::SavedDatabaseFile,
+                     {marker("ran"),
+                      object(TriggerIds::ChangeTriggerState, {"", QString::number(TriggerEnums::TriggerOff)}),
+                      object(TriggerIds::SynchronizeDatabase, {other}),
+                      object(TriggerIds::ChangeTriggerState, {"", QString::number(TriggerEnums::TriggerOn)})})});
+    auto key = QSharedPointer<CompositeKey>::create();
+    key->addKey(QSharedPointer<PasswordKey>::create("a"));
+
+    auto* entry = new Entry();
+    entry->setUuid(QUuid::createUuid());
+    entry->setTitle("Added");
+    entry->setGroup(m_db->rootGroup());
+    QVERIFY(m_dbWidget->save());
+    QCOMPARE(buttonNames(), QStringList({"ran"}));
+    auto copy = QSharedPointer<Database>::create();
+    QVERIFY(copy->open(other, key));
+    QVERIFY(copy->rootGroup()->findEntryByPath("Added"));
+
+    // The trigger is on again, so the next save synchronizes again
+    entry->setTitle("Renamed");
+    QVERIFY(m_dbWidget->save());
+    QCOMPARE(buttonNames(), QStringList({"ran", "ran"}));
+    copy = QSharedPointer<Database>::create();
+    QVERIFY(copy->open(other, key));
+    QVERIFY(copy->rootGroup()->findEntryByPath("Renamed"));
 }
 
 void TestGuiTriggers::testActionExecuteCommand()
